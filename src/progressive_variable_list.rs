@@ -7,7 +7,7 @@ use std::any::TypeId;
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut, Index, IndexMut};
 use std::slice::SliceIndex;
-use tree_hash::Hash256;
+use tree_hash::{Hash256, MerkleShape};
 use typenum::Unsigned;
 
 /// Expands to the [`typenum`] number with the given binary digits, most significant first.
@@ -263,6 +263,11 @@ impl<T, N> tree_hash::TreeHash for ProgressiveVariableList<T, N>
 where
     T: tree_hash::TreeHash,
 {
+    // The root merkleizes progressively and mixes in the length, as EIP-7916 does for `ProgressiveList[type]`.
+    //
+    // The optional limit `N` never reaches the root, so it is not part of the shape.
+    const MERKLE_SHAPE: &'static MerkleShape = &MerkleShape::progressive_list(T::MERKLE_SHAPE);
+
     fn tree_hash_type() -> tree_hash::TreeHashType {
         tree_hash::TreeHashType::List
     }
@@ -427,7 +432,9 @@ impl<'a, T: arbitrary::Arbitrary<'a>, N: Unsigned> arbitrary::Arbitrary<'a>
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::VariableList;
     use ssz::{Decode, Encode, TryFromIter};
+    use tree_hash::MerkleShape;
     use tree_hash::TreeHash;
     use typenum::{U0, U256, U4};
 
@@ -687,5 +694,26 @@ mod test {
         // different scheme.
         let bounded = VariableList::<u8, U256>::new(bytes).unwrap();
         assert_ne!(root, bounded.tree_hash_root());
+    }
+
+    #[test]
+    fn merkle_shape_is_a_progressive_list_whatever_the_limit() {
+        // Oracle: EIP-7916 merkleizes `ProgressiveList[type]` progressively, then mixes in the length.
+        // The optional limit never reaches the root, so it never reaches the shape either.
+        const UINT8: MerkleShape = MerkleShape::uint(8);
+        const UINT16: MerkleShape = MerkleShape::uint(16);
+        const LIST: MerkleShape = MerkleShape::list(&UINT8, 4);
+
+        // No limit, and the limits 4 and 0: one shape.
+        let expected = MerkleShape::progressive_list(&UINT16);
+        assert_eq!(*ProgressiveVariableList::<u16>::MERKLE_SHAPE, expected);
+        assert_eq!(*ProgressiveVariableList::<u16, U4>::MERKLE_SHAPE, expected);
+        assert_eq!(*ProgressiveVariableList::<u16, U0>::MERKLE_SHAPE, expected);
+
+        // Composite elements: a progressive list of byte lists of capacity 4.
+        assert_eq!(
+            *ProgressiveVariableList::<VariableList<u8, U4>>::MERKLE_SHAPE,
+            MerkleShape::progressive_list(&LIST)
+        );
     }
 }
