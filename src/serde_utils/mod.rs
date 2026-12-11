@@ -7,4 +7,4 @@ pub mod prog_list_of_hex_fixed_vec;
 pub mod prog_list_of_hex_prog_var_list;
 pub mod quoted_u64_fixed_vec;
 pub mod quoted_u64_var_list;
-pub mod quoted_u64_vec_of_fixed_vec;
+pub mod vec_of_quoted_u64_fixed_vec;
