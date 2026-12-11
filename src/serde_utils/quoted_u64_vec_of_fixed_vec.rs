@@ -6,8 +6,11 @@
 //! collection is invalid, deserialization fails.
 
 use crate::serde_utils::quoted_u64_var_list;
+use itertools::process_results;
 use serde::{de::Error, Deserialize, Deserializer, Serialize, Serializer};
 use ssz::TryFromIter;
+use std::iter;
+use std::marker::PhantomData;
 
 /// An inner collection which is deserialized from quoted or unquoted integers.
 #[derive(Deserialize)]
@@ -37,15 +40,41 @@ where
     serializer.collect_seq(value.into_iter().map(QuotedInnerRef))
 }
 
+pub struct QuotedIntVecOfFixedVecVisitor<C, T> {
+    _phantom: PhantomData<(C, T)>,
+}
+
+impl<'a, C, T> serde::de::Visitor<'a> for QuotedIntVecOfFixedVecVisitor<C, T>
+where
+    C: TryFromIter<T>,
+    T: TryFromIter<u64>,
+{
+    type Value = C;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(formatter, "a list of lists of quoted or unquoted integers")
+    }
+
+    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+    where
+        A: serde::de::SeqAccess<'a>,
+    {
+        process_results(iter::from_fn(|| seq.next_element().transpose()), |iter| {
+            C::try_from_iter(iter.map(|QuotedInnerOwned(inner)| inner))
+                .map_err(|e| A::Error::custom(format!("{e:?}")))
+        })?
+    }
+}
+
 pub fn deserialize<'de, D, C, T>(deserializer: D) -> Result<C, D::Error>
 where
     D: Deserializer<'de>,
     C: TryFromIter<T>,
     T: TryFromIter<u64>,
 {
-    let inner = Vec::<QuotedInnerOwned<T>>::deserialize(deserializer)?;
-    C::try_from_iter(inner.into_iter().map(|inner| inner.0))
-        .map_err(|e| D::Error::custom(format!("{e:?}")))
+    deserializer.deserialize_seq(QuotedIntVecOfFixedVecVisitor {
+        _phantom: PhantomData,
+    })
 }
 
 #[cfg(test)]
@@ -73,5 +102,12 @@ mod test {
         serde_json::from_str::<Obj>(r#"{ "values": [[1, 2], [3, 4]] }"#).unwrap_err();
         serde_json::from_str::<Obj>(r#"{ "values": [[1, 2], [3, 4], [5, 6], [7, 8]] }"#)
             .unwrap_err();
+    }
+
+    #[test]
+    fn outer_length_checked() {
+        let json = r#"{ "values": [[1, 2], [3, 4], [5, 6], [7, 8], "not a list"] }"#;
+        let err = serde_json::from_str::<Obj>(json).unwrap_err();
+        assert!(err.to_string().contains("OutOfBounds"));
     }
 }
