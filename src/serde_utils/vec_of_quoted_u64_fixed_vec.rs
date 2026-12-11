@@ -85,7 +85,7 @@ mod test {
 
     #[derive(Debug, PartialEq, Serialize, Deserialize)]
     struct Obj {
-        #[serde(with = "crate::serde_utils::quoted_u64_vec_of_fixed_vec")]
+        #[serde(with = "crate::serde_utils::vec_of_quoted_u64_fixed_vec")]
         values: FixedVector<FixedVector<u64, U2>, U3>,
     }
 
