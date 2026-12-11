@@ -4,7 +4,7 @@ use serde_derive::{Deserialize, Serialize};
 use smallvec::SmallVec;
 use ssz::{Decode, DecodeError, Encode};
 use std::ops::{Deref, DerefMut};
-use tree_hash::{Hash256, PackedEncoding, TreeHash, TreeHashType};
+use tree_hash::{Hash256, MerkleShape, PackedEncoding, TreeHash, TreeHashType};
 use typenum::U1;
 
 /// An `Option<T>` that is SSZ-encoded as a `VariableList<T, 1>`.
@@ -74,6 +74,9 @@ impl<T: Decode + 'static> Decode for ListEncodedOption<T> {
 }
 
 impl<T: TreeHash> TreeHash for ListEncodedOption<T> {
+    // The root is that of `List[type, 1]`, holding no element or one, so the shape is that list.
+    const MERKLE_SHAPE: &'static MerkleShape = &MerkleShape::list(T::MERKLE_SHAPE, 1);
+
     fn tree_hash_type() -> TreeHashType {
         TreeHashType::List
     }
@@ -107,7 +110,8 @@ impl<'a, T: arbitrary::Arbitrary<'a>> arbitrary::Arbitrary<'a> for ListEncodedOp
 mod test {
     use super::*;
     use ssz::{Decode, Encode};
-    use typenum::U1;
+    use tree_hash::MerkleShape;
+    use typenum::{U1, U256};
 
     #[test]
     fn none_encodes_as_empty_list() {
@@ -217,5 +221,29 @@ mod test {
         let list: VariableList<VariableList<u8, typenum::U256>, U1> =
             VariableList::try_from(vec![value]).unwrap();
         assert_eq!(option.tree_hash_root(), list.tree_hash_root());
+    }
+
+    #[test]
+    fn merkle_shape_is_a_list_of_capacity_one() {
+        // Oracle: the encoding and the root are those of `List[type, 1]`, as the tests above check.
+        // So the option has the shape of a list of capacity 1 of its value type.
+        const UINT32: MerkleShape = MerkleShape::uint(32);
+        const UINT8: MerkleShape = MerkleShape::uint(8);
+        const BYTES: MerkleShape = MerkleShape::list(&UINT8, 256);
+
+        assert_eq!(
+            *ListEncodedOption::<u32>::MERKLE_SHAPE,
+            MerkleShape::list(&UINT32, 1)
+        );
+        assert_eq!(
+            *ListEncodedOption::<VariableList<u8, U256>>::MERKLE_SHAPE,
+            MerkleShape::list(&BYTES, 1)
+        );
+
+        // The option and the one-element list it encodes as share one shape.
+        assert_eq!(
+            *ListEncodedOption::<u32>::MERKLE_SHAPE,
+            *VariableList::<u32, U1>::MERKLE_SHAPE
+        );
     }
 }

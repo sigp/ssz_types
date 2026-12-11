@@ -220,6 +220,8 @@ where
     }
 }
 
+// The limit is a field of each value, so the type cannot state the `N` of `List[type, N]`.
+// Two values of one type with two limits merkleize as two incompatible lists, so the shape stays opaque.
 impl<T: TreeHash> TreeHash for RuntimeVariableList<T> {
     fn tree_hash_type() -> tree_hash::TreeHashType {
         tree_hash::TreeHashType::List
@@ -281,6 +283,7 @@ mod test {
     use super::*;
     use ssz::*;
     use std::fmt::Debug;
+    use tree_hash::MerkleShape;
 
     #[test]
     fn new() {
@@ -360,5 +363,15 @@ mod test {
     fn u16_len_8() {
         round_trip::<u16>(RuntimeVariableList::new(vec![42; 8], 8).unwrap());
         round_trip::<u16>(RuntimeVariableList::new(vec![0; 8], 8).unwrap());
+    }
+
+    #[test]
+    fn merkle_shape_is_opaque() {
+        // The limit is a field of each value, so no type-level constant can state the `N` of `List[type, N]`.
+        // Two lists of one type and two limits merkleize differently, so the type keeps the opaque shape.
+        assert_eq!(
+            *RuntimeVariableList::<u64>::MERKLE_SHAPE,
+            MerkleShape::opaque()
+        );
     }
 }

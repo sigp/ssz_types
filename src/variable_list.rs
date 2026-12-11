@@ -6,7 +6,7 @@ use std::any::TypeId;
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut, Index, IndexMut};
 use std::slice::SliceIndex;
-use tree_hash::Hash256;
+use tree_hash::{Hash256, MerkleShape};
 use typenum::Unsigned;
 
 pub use typenum;
@@ -224,6 +224,9 @@ impl<T, N: Unsigned> tree_hash::TreeHash for VariableList<T, N>
 where
     T: tree_hash::TreeHash,
 {
+    // The root pads the elements to the limit `N` and mixes in the length, as SSZ does for `List[type, N]`.
+    const MERKLE_SHAPE: &'static MerkleShape = &MerkleShape::list(T::MERKLE_SHAPE, N::USIZE);
+
     fn tree_hash_type() -> tree_hash::TreeHashType {
         tree_hash::TreeHashType::List
     }
@@ -404,10 +407,11 @@ impl<'a, T: arbitrary::Arbitrary<'a>, N: 'static + Unsigned> arbitrary::Arbitrar
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::FixedVector;
     use ssz::*;
     use std::collections::HashSet;
     use std::mem;
-    use tree_hash::{merkle_root, TreeHash};
+    use tree_hash::{merkle_root, FieldShape, MerkleShape, TreeHash};
     use tree_hash_derive::TreeHash;
     use typenum::*;
 
@@ -754,5 +758,45 @@ mod test {
         let result: Result<Vec<u64>, Error> =
             Vec::try_from(VariableList::<u64, U5>::repeat_full(6)).map_err(Into::into);
         assert_eq!(result, Ok(vec![6; 5]));
+    }
+
+    #[test]
+    fn merkle_shape_is_a_list_of_the_element_shape_and_limit() {
+        // Oracle: SSZ merkleizes `List[type, N]` over the chunks of `N` elements, then mixes in the length.
+        // The root above pads to the limit `N` and mixes in the length, so the shape is that list.
+        const UINT8: MerkleShape = MerkleShape::uint(8);
+        const UINT32: MerkleShape = MerkleShape::uint(32);
+        const UINT64: MerkleShape = MerkleShape::uint(64);
+        const VECTOR: MerkleShape = MerkleShape::vector(&UINT64, 3);
+        const CONTAINER: MerkleShape =
+            MerkleShape::container(&[FieldShape::new("a", &UINT32), FieldShape::new("b", &UINT32)]);
+
+        // Basic elements: a byte list of capacity 4.
+        assert_eq!(
+            *VariableList::<u8, U4>::MERKLE_SHAPE,
+            MerkleShape::list(&UINT8, 4)
+        );
+
+        // A limit of zero is legal for a list, unlike a vector, so the shape is still a list.
+        assert_eq!(
+            *VariableList::<u8, U0>::MERKLE_SHAPE,
+            MerkleShape::list(&UINT8, 0)
+        );
+
+        // The validator registry limit, 2^40, reaches the shape without truncation.
+        assert_eq!(
+            *VariableList::<u64, U1099511627776>::MERKLE_SHAPE,
+            MerkleShape::list(&UINT64, 1 << 40)
+        );
+
+        // Composite elements: a list of vectors, and a list of containers with fields `a` and `b`.
+        assert_eq!(
+            *VariableList::<FixedVector<u64, U3>, U2>::MERKLE_SHAPE,
+            MerkleShape::list(&VECTOR, 2)
+        );
+        assert_eq!(
+            *VariableList::<A, U8>::MERKLE_SHAPE,
+            MerkleShape::list(&CONTAINER, 8)
+        );
     }
 }

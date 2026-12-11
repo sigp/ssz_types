@@ -7,7 +7,7 @@ use std::marker::PhantomData;
 use std::mem;
 use std::ops::{Deref, DerefMut, Index, IndexMut};
 use std::slice::SliceIndex;
-use tree_hash::Hash256;
+use tree_hash::{Hash256, MerkleShape};
 use typenum::Unsigned;
 
 pub use typenum;
@@ -197,6 +197,15 @@ impl<T, N: Unsigned> tree_hash::TreeHash for FixedVector<T, N>
 where
     T: tree_hash::TreeHash,
 {
+    // The root pads the elements to the length `N` and mixes in nothing, as SSZ does for `Vector[type, N]`.
+    //
+    // SSZ forbids `Vector[type, 0]`, so an empty vector has no shape and keeps the opaque one.
+    const MERKLE_SHAPE: &'static MerkleShape = if N::USIZE == 0 {
+        &MerkleShape::opaque()
+    } else {
+        &MerkleShape::vector(T::MERKLE_SHAPE, N::USIZE)
+    };
+
     fn tree_hash_type() -> tree_hash::TreeHashType {
         tree_hash::TreeHashType::Vector
     }
@@ -412,9 +421,10 @@ impl<'a, T: arbitrary::Arbitrary<'a>, N: 'static + Unsigned> arbitrary::Arbitrar
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::VariableList;
     use ssz::*;
     use std::collections::HashSet;
-    use tree_hash::{merkle_root, TreeHash};
+    use tree_hash::{merkle_root, FieldShape, MerkleShape, TreeHash};
     use tree_hash_derive::TreeHash;
     use typenum::*;
 
@@ -658,5 +668,47 @@ mod test {
         let debug_output = format!("{:?}", vec);
 
         assert_eq!(debug_output, "[1, 2, 3, 4]");
+    }
+
+    #[test]
+    fn merkle_shape_is_a_vector_of_the_element_shape_and_length() {
+        // Oracle: SSZ merkleizes `Vector[type, N]` over the chunks of its `N` elements, with no length mixed in.
+        // The root above pads to `N` elements and mixes in nothing, so the shape is that vector.
+        const UINT8: MerkleShape = MerkleShape::uint(8);
+        const UINT32: MerkleShape = MerkleShape::uint(32);
+        const UINT64: MerkleShape = MerkleShape::uint(64);
+        const LIST: MerkleShape = MerkleShape::list(&UINT8, 2);
+        const CONTAINER: MerkleShape =
+            MerkleShape::container(&[FieldShape::new("a", &UINT32), FieldShape::new("b", &UINT32)]);
+
+        // Basic elements: four `uint64`, and one byte, the shortest legal vector.
+        assert_eq!(
+            *FixedVector::<u64, U4>::MERKLE_SHAPE,
+            MerkleShape::vector(&UINT64, 4)
+        );
+        assert_eq!(
+            *FixedVector::<u8, U1>::MERKLE_SHAPE,
+            MerkleShape::vector(&UINT8, 1)
+        );
+
+        // Composite elements: a vector of lists, and a vector of containers with fields `a` and `b`.
+        assert_eq!(
+            *FixedVector::<VariableList<u8, U2>, U3>::MERKLE_SHAPE,
+            MerkleShape::vector(&LIST, 3)
+        );
+        assert_eq!(
+            *FixedVector::<A, U8>::MERKLE_SHAPE,
+            MerkleShape::vector(&CONTAINER, 8)
+        );
+    }
+
+    #[test]
+    fn merkle_shape_of_an_empty_vector_is_opaque() {
+        // SSZ forbids `Vector[type, 0]`, so an empty vector declares no shape, as an empty byte array does.
+        assert_eq!(*FixedVector::<u64, U0>::MERKLE_SHAPE, MerkleShape::opaque());
+        assert_eq!(
+            *FixedVector::<u8, U0>::MERKLE_SHAPE,
+            *<[u8; 0]>::MERKLE_SHAPE
+        );
     }
 }
